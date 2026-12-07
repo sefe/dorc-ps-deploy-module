@@ -75,6 +75,97 @@ function Invoke-CommandWithRetry {
     }
 }
 
+function Test-DorcPowerShellRemoting {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string[]]$ComputerName,
+
+        [System.Management.Automation.PSCredential]$Credential,
+
+        [ValidateSet('Default', 'Basic', 'Negotiate', 'CredSSP', 'Digest', 'Kerberos')]
+        [string]$Authentication,
+
+        [string]$ConfigurationName,
+
+        [switch]$SessionOnly,
+
+        [switch]$UseSSL
+    )
+
+    $failures = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($target in $ComputerName) {
+        if ([string]::IsNullOrWhiteSpace($target)) {
+            $failures.Add('A target server name is empty.')
+            continue
+        }
+
+        $pingParameters = @{
+            Count       = 1
+            Quiet       = $true
+            ErrorAction = 'Stop'
+        }
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            $pingParameters.TargetName = $target
+        }
+        else {
+            $pingParameters.ComputerName = $target
+        }
+
+        try {
+            $pingResponded = Test-Connection @pingParameters
+            if (-not $pingResponded) {
+                Write-Warning "[Remoting preflight] ICMP ping did not respond for '$target'; continuing with WinRM checks."
+            }
+        }
+        catch {
+            Write-Warning "[Remoting preflight] ICMP ping check failed for '$target': $($_.Exception.Message)"
+        }
+
+        try {
+            $wsmanParameters = @{ ComputerName = $target; ErrorAction = 'Stop' }
+            if ($Credential) { $wsmanParameters.Credential = $Credential }
+            if ($UseSSL) { $wsmanParameters.UseSSL = $true }
+            if ($Authentication) { $wsmanParameters.Authentication = $Authentication }
+            Test-WSMan @wsmanParameters | Out-Null
+        }
+        catch {
+            $failures.Add("$target - WinRM check failed: $($_.Exception.Message)")
+        }
+
+        $session = $null
+        try {
+            $remotingParameters = @{
+                ComputerName = $target
+                ErrorAction  = 'Stop'
+            }
+            if ($Credential) { $remotingParameters.Credential = $Credential }
+            if ($Authentication) { $remotingParameters.Authentication = $Authentication }
+            if ($ConfigurationName) { $remotingParameters.ConfigurationName = $ConfigurationName }
+            if ($UseSSL) { $remotingParameters.UseSSL = $true }
+
+            if ($SessionOnly) {
+                $session = New-PSSession @remotingParameters
+            }
+            else {
+                $remotingParameters.ScriptBlock = { $true }
+                Invoke-Command @remotingParameters | Out-Null
+            }
+        }
+        catch {
+            $failures.Add("$target - PowerShell Remoting check failed: $($_.Exception.Message)")
+        }
+        finally {
+            if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
+        }
+    }
+
+    if ($failures.Count -gt 0) {
+        throw "[Remoting preflight] Deployment was not started:`n$($failures -join [Environment]::NewLine)"
+    }
+}
+
 # Falls back to the pre-rename API field (Type / ApplicationTags) for older DOrc API versions.
 function Get-RefDataTags {
     param(

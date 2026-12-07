@@ -240,6 +240,51 @@ Describe "CheckBackup RestoreMode Parameter Tests" {
     }
 }
 
+Describe "Test-DorcPowerShellRemoting tests" {
+    BeforeEach {
+        Mock -ModuleName DOrcDeployModule Test-Connection { return $true }
+        Mock -ModuleName DOrcDeployModule Test-WSMan { }
+        Mock -ModuleName DOrcDeployModule Invoke-Command { return $true }
+        Mock -ModuleName DOrcDeployModule New-PSSession {
+            New-MockObject -Type System.Management.Automation.Runspaces.PSSession
+        }
+        Mock -ModuleName DOrcDeployModule Remove-PSSession { }
+    }
+
+    It "does not block when ping fails but WinRM and remoting succeed" {
+        Mock -ModuleName DOrcDeployModule Test-Connection { return $false }
+
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Not -Throw
+
+        Should -Invoke -ModuleName DOrcDeployModule Test-WSMan -Times 1 -Exactly
+        Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 1 -Exactly
+    }
+
+    It "reports WinRM failure and still tests PowerShell remoting" {
+        Mock -ModuleName DOrcDeployModule Test-WSMan { throw 'WSMan denied' }
+
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*WinRM check failed*'
+
+        Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 1 -Exactly
+    }
+
+    It "reports a failed remote command" {
+        Mock -ModuleName DOrcDeployModule Invoke-Command { throw 'Remote command denied' }
+
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*PowerShell Remoting check failed*'
+    }
+
+    It "opens and closes a session for a JEA endpoint without invoking a script block" {
+        Test-DorcPowerShellRemoting -ComputerName SERVER1 -ConfigurationName 'JEAEndpoint' -SessionOnly -UseSSL
+
+        Should -Invoke -ModuleName DOrcDeployModule New-PSSession -Times 1 -Exactly -ParameterFilter {
+            $ComputerName -eq 'SERVER1' -and $ConfigurationName -eq 'JEAEndpoint' -and $UseSSL
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Remove-PSSession -Times 1 -Exactly
+        Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 0 -Exactly
+    }
+}
+
 Describe "Get-DorcCredSSPStatus tests" {
     Context "Computer reachable" {
 
