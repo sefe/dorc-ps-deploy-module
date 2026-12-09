@@ -249,6 +249,8 @@ Describe "Test-DorcPowerShellRemoting tests" {
             New-MockObject -Type System.Management.Automation.Runspaces.PSSession
         }
         Mock -ModuleName DOrcDeployModule Remove-PSSession { }
+        Mock -ModuleName DOrcDeployModule Write-Host { }
+        Mock -ModuleName DOrcDeployModule Write-Warning { }
     }
 
     It "does not block when ping fails but WinRM and remoting succeed" {
@@ -256,8 +258,31 @@ Describe "Test-DorcPowerShellRemoting tests" {
 
         { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Not -Throw
 
+        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like "*ICMP ping did not respond for 'SERVER1'*"
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] WinRM check passed for 'SERVER1'."
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] Invoke-Command passed for 'SERVER1'."
+        }
         Should -Invoke -ModuleName DOrcDeployModule Test-WSMan -Times 1 -Exactly
         Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 1 -Exactly
+    }
+
+    It "logs every successful connectivity check" {
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Not -Throw
+
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] ICMP ping passed for 'SERVER1'."
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] WinRM check passed for 'SERVER1'."
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] Invoke-Command passed for 'SERVER1'."
+        }
     }
 
     It "reports WinRM failure and still tests PowerShell remoting" {
@@ -265,6 +290,9 @@ Describe "Test-DorcPowerShellRemoting tests" {
 
         { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*WinRM check failed*'
 
+        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like "*SERVER1 - WinRM check failed: WSMan denied*"
+        }
         Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 1 -Exactly
     }
 
@@ -272,11 +300,18 @@ Describe "Test-DorcPowerShellRemoting tests" {
         Mock -ModuleName DOrcDeployModule Invoke-Command { throw 'Remote command denied' }
 
         { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*PowerShell Remoting check failed*'
+
+        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like "*SERVER1 - PowerShell Remoting check failed: Remote command denied*"
+        }
     }
 
     It "opens and closes a session for a JEA endpoint without invoking a script block" {
         Test-DorcPowerShellRemoting -ComputerName SERVER1 -ConfigurationName 'JEAEndpoint' -SessionOnly -UseSSL
 
+        Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq "[Remoting preflight] PSSession opened for 'SERVER1'."
+        }
         Should -Invoke -ModuleName DOrcDeployModule New-PSSession -Times 1 -Exactly -ParameterFilter {
             $ComputerName -eq 'SERVER1' -and $ConfigurationName -eq 'JEAEndpoint' -and $UseSSL
         }

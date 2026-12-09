@@ -118,6 +118,9 @@ function Test-DorcPowerShellRemoting {
             if (-not $pingResponded) {
                 Write-Warning "[Remoting preflight] ICMP ping did not respond for '$target'; continuing with WinRM checks."
             }
+            else {
+                Write-Host "[Remoting preflight] ICMP ping passed for '$target'."
+            }
         }
         catch {
             Write-Warning "[Remoting preflight] ICMP ping check failed for '$target': $($_.Exception.Message)"
@@ -129,9 +132,12 @@ function Test-DorcPowerShellRemoting {
             if ($UseSSL) { $wsmanParameters.UseSSL = $true }
             if ($Authentication) { $wsmanParameters.Authentication = $Authentication }
             Test-WSMan @wsmanParameters | Out-Null
+            Write-Host "[Remoting preflight] WinRM check passed for '$target'."
         }
         catch {
-            $failures.Add("$target - WinRM check failed: $($_.Exception.Message)")
+            $failure = "$target - WinRM check failed: $($_.Exception.Message)"
+            Write-Warning "[Remoting preflight] $failure"
+            $failures.Add($failure)
         }
 
         $session = $null
@@ -147,14 +153,18 @@ function Test-DorcPowerShellRemoting {
 
             if ($SessionOnly) {
                 $session = New-PSSession @remotingParameters
+                Write-Host "[Remoting preflight] PSSession opened for '$target'."
             }
             else {
                 $remotingParameters.ScriptBlock = { $true }
                 Invoke-Command @remotingParameters | Out-Null
+                Write-Host "[Remoting preflight] Invoke-Command passed for '$target'."
             }
         }
         catch {
-            $failures.Add("$target - PowerShell Remoting check failed: $($_.Exception.Message)")
+            $failure = "$target - PowerShell Remoting check failed: $($_.Exception.Message)"
+            Write-Warning "[Remoting preflight] $failure"
+            $failures.Add($failure)
         }
         finally {
             if ($session) { Remove-PSSession -Session $session -ErrorAction SilentlyContinue }
