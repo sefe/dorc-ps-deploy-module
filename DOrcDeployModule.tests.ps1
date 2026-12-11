@@ -259,7 +259,9 @@ Describe "Test-DorcPowerShellRemoting tests" {
         { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Not -Throw
 
         Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
-            $Message -like "*ICMP ping did not respond for 'SERVER1'*"
+            $Message.Contains("[Remoting preflight] ICMP ping did not respond for 'SERVER1'.") -and
+            $Message.Contains('Next: ICMP is diagnostic only; continuing with WinRM checks.') -and
+            $Message.Contains([Environment]::NewLine)
         }
         Should -Invoke -ModuleName DOrcDeployModule Write-Host -Times 1 -Exactly -ParameterFilter {
             $Object -eq "[Remoting preflight] WinRM check passed for 'SERVER1'."
@@ -285,24 +287,30 @@ Describe "Test-DorcPowerShellRemoting tests" {
         }
     }
 
-    It "reports WinRM failure and still tests PowerShell remoting" {
-        Mock -ModuleName DOrcDeployModule Test-WSMan { throw 'WSMan denied' }
-
-        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*WinRM check failed*'
-
-        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
-            $Message -like "*SERVER1 - WinRM check failed: WSMan denied*"
+    It "reports WinRM failure and skips the dependent PowerShell remoting check" {
+        Mock -ModuleName DOrcDeployModule Test-WSMan {
+            throw '<f:WSManFault xmlns:f="http://schemas.microsoft.com/wbem/wsman/1/wsmanfault" Code="2150859046"><f:Message>WinRM denied</f:Message></f:WSManFault>'
         }
-        Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 1 -Exactly
+
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw -ExpectedMessage ([System.Management.Automation.WildcardPattern]::Escape('[Remoting preflight] Deployment was not started: SERVER1 - WinRM check failed.'))
+
+        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly
+        Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -eq "[Remoting preflight] WinRM check failed for 'SERVER1'. The machine is not available for remote calls. Please reach out to the Trading DevOps team for assistance."
+        }
+        Should -Invoke -ModuleName DOrcDeployModule Invoke-Command -Times 0 -Exactly
     }
 
     It "reports a failed remote command" {
         Mock -ModuleName DOrcDeployModule Invoke-Command { throw 'Remote command denied' }
 
-        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw '*PowerShell Remoting check failed*'
+        { Test-DorcPowerShellRemoting -ComputerName SERVER1 } | Should -Throw -ExpectedMessage ([System.Management.Automation.WildcardPattern]::Escape('[Remoting preflight] Deployment was not started: SERVER1 - PowerShell Remoting check failed.'))
 
         Should -Invoke -ModuleName DOrcDeployModule Write-Warning -Times 1 -Exactly -ParameterFilter {
-            $Message -like "*SERVER1 - PowerShell Remoting check failed: Remote command denied*"
+            $Message.Contains("[Remoting preflight] PowerShell Remoting failed for 'SERVER1'.") -and
+            $Message.Contains('Next: Check credentials/authentication') -and
+            $Message.Contains('Details: Remote command denied') -and
+            $Message.Contains([Environment]::NewLine)
         }
     }
 

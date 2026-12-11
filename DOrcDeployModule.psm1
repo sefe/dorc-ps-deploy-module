@@ -95,6 +95,66 @@ function Test-DorcPowerShellRemoting {
     )
 
     $failures = New-Object 'System.Collections.Generic.List[string]'
+    $getFailureSummary = {
+        param([string]$Message)
+
+        try {
+            [xml]$fault = $Message
+            $faultMessage = $fault.SelectSingleNode("//*[local-name()='Message']")
+            if ($faultMessage) {
+                $summary = $faultMessage.InnerText.Trim()
+                $faultNode = $fault.SelectSingleNode("//*[local-name()='WSManFault']")
+                $faultCode = if ($faultNode) { $faultNode.GetAttribute('Code') }
+                if ($faultCode) {
+                    $summary += " (WSMan code $faultCode)"
+                }
+                return $summary
+            }
+        }
+        catch { }
+
+        return ($Message -replace '\s+', ' ').Trim()
+    }
+    $wrapText = {
+        param([string]$Text, [int]$Width = 100)
+
+        $lines = New-Object 'System.Collections.Generic.List[string]'
+        $line = ''
+        foreach ($word in ($Text -split '\s+')) {
+            if (-not $word) { continue }
+            if ($line.Length -gt 0 -and ($line.Length + $word.Length + 1) -gt $Width) {
+                $lines.Add($line)
+                $line = $word
+            }
+            elseif ($line.Length -gt 0) {
+                $line += " $word"
+            }
+            else {
+                $line = $word
+            }
+        }
+        if ($line) { $lines.Add($line) }
+        return ,$lines.ToArray()
+    }
+    $writeFailureWarning = {
+        param([string]$Summary, [string]$NextStep, [string]$Details)
+
+        $warningLines = @($Summary)
+        $nextLines = @(& $wrapText $NextStep 92)
+        $warningLines += "  Next: $($nextLines[0])"
+        foreach ($nextLine in ($nextLines | Select-Object -Skip 1)) {
+            $warningLines += "         $nextLine"
+        }
+        if ($Details) {
+            $detailLines = @(& $wrapText $Details 90)
+            $warningLines += "  Details: $($detailLines[0])"
+            foreach ($detailLine in ($detailLines | Select-Object -Skip 1)) {
+                $warningLines += "           $detailLine"
+            }
+        }
+        Write-Warning ($warningLines -join [Environment]::NewLine)
+    }
+
     foreach ($target in $ComputerName) {
         if ([string]::IsNullOrWhiteSpace($target)) {
             $failures.Add('A target server name is empty.')
@@ -116,16 +176,18 @@ function Test-DorcPowerShellRemoting {
         try {
             $pingResponded = Test-Connection @pingParameters
             if (-not $pingResponded) {
-                Write-Warning "[Remoting preflight] ICMP ping did not respond for '$target'; continuing with WinRM checks."
+                & $writeFailureWarning "[Remoting preflight] ICMP ping did not respond for '$target'." 'ICMP is diagnostic only; continuing with WinRM checks.' $null
             }
             else {
                 Write-Host "[Remoting preflight] ICMP ping passed for '$target'."
             }
         }
         catch {
-            Write-Warning "[Remoting preflight] ICMP ping check failed for '$target': $($_.Exception.Message)"
+            $failureSummary = & $getFailureSummary $_.Exception.Message
+            & $writeFailureWarning "[Remoting preflight] ICMP ping check failed for '$target'." 'ICMP is diagnostic only; continuing with WinRM checks.' $failureSummary
         }
 
+        $winrmPassed = $true
         try {
             $wsmanParameters = @{ ComputerName = $target; ErrorAction = 'Stop' }
             if ($Credential) { $wsmanParameters.Credential = $Credential }
@@ -135,9 +197,14 @@ function Test-DorcPowerShellRemoting {
             Write-Host "[Remoting preflight] WinRM check passed for '$target'."
         }
         catch {
-            $failure = "$target - WinRM check failed: $($_.Exception.Message)"
-            Write-Warning "[Remoting preflight] $failure"
+            $winrmPassed = $false
+            $failure = "$target - WinRM check failed."
+            Write-Warning "[Remoting preflight] WinRM check failed for '$target'. The machine is not available for remote calls. Please reach out to the Trading DevOps team for assistance."
             $failures.Add($failure)
+        }
+
+        if (-not $winrmPassed) {
+            continue
         }
 
         $session = $null
@@ -162,8 +229,10 @@ function Test-DorcPowerShellRemoting {
             }
         }
         catch {
-            $failure = "$target - PowerShell Remoting check failed: $($_.Exception.Message)"
-            Write-Warning "[Remoting preflight] $failure"
+            $failureMessage = $_.Exception.Message
+            $failureSummary = & $getFailureSummary $failureMessage
+            $failure = "$target - PowerShell Remoting check failed."
+            & $writeFailureWarning "[Remoting preflight] PowerShell Remoting failed for '$target'." 'Check credentials/authentication and access to the PowerShell endpoint (including JEA).' $failureSummary
             $failures.Add($failure)
         }
         finally {
@@ -172,7 +241,7 @@ function Test-DorcPowerShellRemoting {
     }
 
     if ($failures.Count -gt 0) {
-        throw "[Remoting preflight] Deployment was not started:`n$($failures -join [Environment]::NewLine)"
+        throw "[Remoting preflight] Deployment was not started: $($failures -join '; ')"
     }
 }
 
