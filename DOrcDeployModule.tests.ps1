@@ -328,56 +328,6 @@ Describe "Test-DorcPowerShellRemoting tests" {
     }
 }
 
-Describe "DeployMSI worker host compatibility" {
-    BeforeEach {
-        $script:DeployWorkerFolder = Join-Path $TestDrive 'DeployMSIWorker'
-        New-Item -ItemType Directory -Path $script:DeployWorkerFolder -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $script:DeployWorkerFolder 'test.msi') -Value 'test MSI'
-        Set-Content -LiteralPath (Join-Path $script:DeployWorkerFolder 'test.msi.json') -Value @'
-{
-    "ProductNames": [],
-    "ServerType": "TestServer",
-    "Parameters": [],
-    "ServicesToStop": [],
-    "ServicesToStart": []
-}
-'@
-
-        $script:DeployWorkerServers = New-Object System.Data.DataTable
-        [void]$script:DeployWorkerServers.Columns.Add('Server_Name')
-        [void]$script:DeployWorkerServers.Columns.Add('Application_Server_Name')
-        [void]$script:DeployWorkerServers.Rows.Add('SERVER1', 'TestServer')
-
-        Mock -ModuleName DOrcDeployModule GetServersOfType_V2 {
-            return ,$script:DeployWorkerServers
-        }
-        Mock -ModuleName DOrcDeployModule Get-Job { }
-        Mock -ModuleName DOrcDeployModule Remove-Job { }
-        Mock -ModuleName DOrcDeployModule Receive-Job { }
-        Mock -ModuleName DOrcDeployModule Start-Job { }
-        if ($PSVersionTable.PSVersion.Major -ge 7) {
-            Mock -ModuleName DOrcDeployModule Start-ThreadJob { }
-        }
-    }
-
-    It "uses ThreadJob in PowerShell 7 and preserves per-server worker handling" {
-        DeployMSI -MSIFile 'test.msi' -DropFolder $script:DeployWorkerFolder -ProductNames @('TestProduct') -NoLogoffUsers
-
-        if ($PSVersionTable.PSVersion.Major -ge 7) {
-            Should -Invoke -ModuleName DOrcDeployModule Start-ThreadJob -Times 1 -Exactly -ParameterFilter {
-                $Name -eq 'DeployMSI-SERVER1'
-            }
-            Should -Invoke -ModuleName DOrcDeployModule Start-Job -Times 0 -Exactly
-        }
-        else {
-            Should -Invoke -ModuleName DOrcDeployModule Start-Job -Times 1 -Exactly -ParameterFilter {
-                $Name -eq 'DeployMSI-SERVER1'
-            }
-        }
-        Should -Invoke -ModuleName DOrcDeployModule Receive-Job -Times 0 -Exactly
-    }
-}
-
 Describe "Get-DorcCredSSPStatus tests" {
     Context "Computer reachable" {
 

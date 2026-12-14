@@ -2561,11 +2561,6 @@ Function DeployMSI {
         if ($GenericScript_StartServicesInEnvironment -ne "true") {
             $GenericScript_StartServicesInEnvironment = "false"
         }
-
-        $useThreadJob = $PSVersionTable.PSVersion.Major -ge 7
-        if ($useThreadJob -and -not (Get-Command Start-ThreadJob -ErrorAction SilentlyContinue)) {
-            throw '[DeployMSI] Start-ThreadJob is required when running under PowerShell 7.'
-        }
         
         $ServerInfo = new-object "System.Data.DataTable"		
         $ServerInfo = GetServersOfType_V2 ($settings.ServerType)		
@@ -2613,8 +2608,9 @@ Function DeployMSI {
                         }
                     }
 
-                    $jobParameters = @{
-                        ScriptBlock = {
+                    Write-Host "[DeployMSI] [$(Get-Date)] Creating Separate Start-Job session for parallel execution for [$serverName]..."
+                    
+                    Start-Job -ScriptBlock {
                         # Create DOrc Runtime variables in this scope
                         $RuntimeVars = $using:RuntimeVars
                         
@@ -2682,13 +2678,7 @@ Function DeployMSI {
                         else {
                             Throw "[ERROR][DeployMSI][$(Get-Date)] $using:ServerName is not online..."
                         }
-                        }
-                        Name = "DeployMSI-$ServerName"
-                    }
-
-                    $jobCommand = if ($useThreadJob) { 'Start-ThreadJob' } else { 'Start-Job' }
-                    Write-Host "[DeployMSI] [$(Get-Date)] Creating separate $jobCommand worker for [$serverName]..."
-                    & $jobCommand @jobParameters | Out-Null
+                    } -Name "DeployMSI-$ServerName" | Out-Null
                 }#foreach
             
                 $jobs = @()
